@@ -8,8 +8,8 @@
     "configurePresets": [
         {
             "name": "development",
-            "displayName": "MyEffect",
-            "description": "Configure MyEffect inside the disposable Build directory.",
+            "displayName": "MySynth",
+            "description": "Configure MySynth inside the disposable Build directory.",
             "generator": "Ninja Multi-Config",
             "binaryDir": "${sourceDir}/Build/CMake",
             "cacheVariables": {

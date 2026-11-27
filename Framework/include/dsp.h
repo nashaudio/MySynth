@@ -384,11 +384,10 @@ namespace DSP {
     typedef float (*Function)(float x);
     typedef float (*FunctionA)(float x, float a);
     typedef float (*FunctionAB)(float x, float a, float b);
-    //typedef float (*FunctionP)(float x, DSP::Note* ptr);
+    typedef float (*FunctionP)(float x, Synth::Note* ptr);
     
     class Wavetable : public stk::FileLoop
     {
-        using stk::FileLoop::tick;
     public:
         Wavetable() : fBaseFrequency(261.626f) {}
         
@@ -519,11 +518,11 @@ namespace DSP {
             END_DISTORT
         }
         
-        /*void distort(FunctionP function, Note* note){
+        void distort(FunctionP function, Synth::Note* note){
             BEGIN_DISTORT
                 float sample = (function)(*pSample, note);
             END_DISTORT
-        }*/
+        }
         
         void setOffset(float samples){
             time_ = samples;
@@ -577,11 +576,11 @@ namespace DSP {
             END_GENERATE
         }
         
-        //void generate(FunctionP function, Note* note){
-        //    BEGIN_GENERATE
-        //        float sample = (function)(phase, note);
-        //    END_GENERATE
-        //}
+        void generate(FunctionP function, Synth::Note* note){
+            BEGIN_GENERATE
+                float sample = (function)(phase, note);
+            END_GENERATE
+        }
         
     private:
         float fBaseFrequency;

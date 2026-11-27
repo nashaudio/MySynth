@@ -3,7 +3,7 @@
   <PropertyGroup>
     <OutDir>$(SolutionDir)..\Build\VisualStudio\Products\$(Platform)\$(Configuration)\$(ProjectName)\</OutDir>
     <IntDir>$(SolutionDir)..\Build\VisualStudio\Intermediates\$(Platform)\$(Configuration)\$(ProjectName)\</IntDir>
-    <LibraryPath>$(SolutionDir)..\Build\VisualStudio\Products\x64\$(Configuration)\MyEffect;$(LibraryPath)</LibraryPath>
+    <LibraryPath>$(SolutionDir)..\Build\VisualStudio\Products\x64\$(Configuration)\MySynth;$(LibraryPath)</LibraryPath>
   </PropertyGroup>
   <ItemDefinitionGroup>
     <ClCompile>

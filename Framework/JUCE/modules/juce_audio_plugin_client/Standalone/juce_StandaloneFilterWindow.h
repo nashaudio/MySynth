@@ -100,7 +100,6 @@ public:
         shouldMuteInput.addListener (this);
         shouldMuteInput = ! isInterAppAudioConnected();
 
-        audioFormatManager.registerBasicFormats();
 
         handleCreatePlugin();
 
@@ -137,9 +136,6 @@ public:
         handleDeletePlugin();
         shutDownAudioDevices();
 
-        audioFileTransport.stop();
-        audioFileTransport.setSource (nullptr);
-        audioFileReaderSource.reset();
 
         currentInstance = nullptr;
     }
@@ -428,74 +424,31 @@ public:
         return currentInstance;
     }
 
-    File getStandaloneAudioFileDirectory() const
+    Array<File> getStandaloneMidiFiles() const
     {
-        const String configuredPath (String::fromUTF8 (::standaloneAudioFileDirectory));
-
-        if (File::isAbsolutePath (configuredPath))
-            return File (configuredPath);
-
-        auto directory = File::getSpecialLocation (File::currentExecutableFile).getParentDirectory();
-
-        // IDEs place the executable at different depths below Build. Search
-        // upwards so a single project-relative setting works for all of them.
-        for (int level = 0; level < 8; ++level)
-        {
-            const auto candidate = directory.getChildFile (configuredPath);
-
-            if (candidate.isDirectory())
-                return candidate;
-
-            const auto parent = directory.getParentDirectory();
-
-            if (parent == directory)
-                break;
-
-            directory = parent;
-        }
-
-        return File::getCurrentWorkingDirectory().getChildFile (configuredPath);
+        if (const auto* control = dynamic_cast<const StandaloneHarnessControl*> (processor.get()))
+            return control->getStandaloneMidiFiles();
+        return {};
     }
 
-    Array<File> getStandaloneAudioFiles() const
+    bool setStandaloneMidiFile (const File& file)
     {
-        Array<File> files;
-
-        for (const auto& file : getStandaloneAudioFileDirectory().findChildFiles (
-                 File::findFiles, false, audioFormatManager.getWildcardForAllFormats()))
-            files.add (file);
-
-        files.sort();
-        return files;
+        if (auto* control = dynamic_cast<StandaloneHarnessControl*> (processor.get()))
+            return control->setStandaloneMidiFile (file);
+        return false;
     }
 
-    bool setStandaloneAudioFile (const File& file)
+    void playStandaloneMidiFile()
     {
-        auto reader = std::unique_ptr<AudioFormatReader> (audioFormatManager.createReaderFor (file));
-
-        if (reader == nullptr)
-            return false;
-
-        const auto shouldResumePlayback = audioFileTransport.isPlaying();
-        stopStandaloneAudioFile();
-        audioFileLoaded.store (false);
-        audioFileTransport.setSource (nullptr);
-        audioFileReaderSource.reset();
-
-        auto source = std::make_unique<AudioFormatReaderSource> (reader.release(), true);
-        source->setLooping (true);
-        audioFileTransport.setSource (source.get(), 0, nullptr, source->getAudioFormatReader()->sampleRate);
-        audioFileReaderSource = std::move (source);
-        audioFileLoaded.store (true);
-
-        if (shouldResumePlayback)
-            audioFileTransport.start();
-
-        return true;
+        if (auto* control = dynamic_cast<StandaloneHarnessControl*> (processor.get()))
+            control->playStandaloneMidiFile();
     }
 
-    void playStandaloneAudioFile()       { audioFileTransport.start(); }
-    void stopStandaloneAudioFile()       { audioFileTransport.stop(); audioFileTransport.setPosition (0.0); }
+    void stopStandaloneMidiFile()
+    {
+        if (auto* control = dynamic_cast<StandaloneHarnessControl*> (processor.get()))
+            control->stopStandaloneMidiFile();
+    }
     void setStandaloneEffectBypassed (bool shouldBypass)
     {
         if (auto* control = dynamic_cast<StandaloneHarnessControl*> (processor.get()))
@@ -515,11 +468,6 @@ public:
     std::unique_ptr<AudioProcessor> processor;
     AudioDeviceManager deviceManager;
     AudioProcessorPlayer player;
-    AudioFormatManager audioFormatManager;
-    AudioTransportSource audioFileTransport;
-    std::unique_ptr<AudioFormatReaderSource> audioFileReaderSource;
-    AudioBuffer<float> audioFileInputBuffer;
-    std::atomic<bool> audioFileLoaded { false };
     Array<PluginInOuts> channelConfiguration;
 
     // avoid feedback loop by default
@@ -655,16 +603,7 @@ private:
                                            int numSamples,
                                            const AudioIODeviceCallbackContext& context) override
     {
-        if (audioFileLoaded.load())
-        {
-            const auto requiredChannels = jmax (1, getNumInputChannels());
-            audioFileInputBuffer.clear();
-            AudioSourceChannelInfo info (&audioFileInputBuffer, 0, numSamples);
-            audioFileTransport.getNextAudioBlock (info);
-            inputChannelData = audioFileInputBuffer.getArrayOfReadPointers();
-            numInputChannels = requiredChannels;
-        }
-        else if (muteInput)
+        if (muteInput)
         {
             emptyBuffer.clear();
             inputChannelData = emptyBuffer.getArrayOfReadPointers();
@@ -683,9 +622,6 @@ private:
         emptyBuffer.setSize (device->getActiveInputChannels().countNumberOfSetBits(), device->getCurrentBufferSizeSamples());
         emptyBuffer.clear();
 
-        audioFileInputBuffer.setSize (jmax (1, getNumInputChannels()), device->getCurrentBufferSizeSamples());
-        audioFileInputBuffer.clear();
-        audioFileTransport.prepareToPlay (device->getCurrentBufferSizeSamples(), device->getCurrentSampleRate());
 
         player.audioDeviceAboutToStart (device);
         player.setMidiOutput (deviceManager.getDefaultMidiOutput());
@@ -693,7 +629,6 @@ private:
 
     void audioDeviceStopped() override
     {
-        audioFileTransport.releaseResources();
         player.setMidiOutput (nullptr);
         player.audioDeviceStopped();
         emptyBuffer.setSize (0, 0);
@@ -971,6 +906,13 @@ private:
               editor (owner.getAudioProcessor()->hasEditor() ? owner.getAudioProcessor()->createEditorAndMakeActive()
                                                              : new GenericAudioProcessorEditor (*owner.getAudioProcessor()))
         {
+            if (auto* control = dynamic_cast<StandaloneHarnessControl*> (owner.getAudioProcessor()))
+            {
+                standaloneControls = std::make_unique<StandaloneControls> (*control);
+                addAndMakeVisible (*standaloneControls);
+                setWantsKeyboardFocus (true);
+            }
+
             inputMutedValue.referTo (owner.pluginHolder->getMuteInputValue());
 
             if (editor != nullptr)
@@ -994,6 +936,7 @@ private:
 
         ~MainContentComponent() override
         {
+            standaloneControls.reset();
             if (editor != nullptr)
             {
                 editor->removeComponentListener (this);
@@ -1005,6 +948,16 @@ private:
         void resized() override
         {
             handleResized();
+        }
+
+        bool keyPressed (const KeyPress& key) override
+        {
+            return standaloneControls != nullptr && standaloneControls->keyPressed (key);
+        }
+
+        bool keyStateChanged (bool down) override
+        {
+            return standaloneControls != nullptr && standaloneControls->keyStateChanged (down);
         }
 
         ComponentBoundsConstrainer* getEditorConstrainer() const
@@ -1027,12 +980,106 @@ private:
             }();
 
             return nativeFrame.addedTo (owner.getContentComponentBorder())
-                              .addedTo (BorderSize<int> { shouldShowNotification ? NotificationArea::height : 0, 0, 0, 0 });
+                              .addedTo (BorderSize<int> { shouldShowNotification ? NotificationArea::height : 0, 0, getStandaloneControlsHeight(), 0 });
         }
 
     private:
         //==============================================================================
-        class NotificationArea : public Component
+        // The standalone host owns the piano and lesson transport, outside the plugin editor.
+        class StandaloneControls final : public Component, private Timer
+        {
+        public:
+            static constexpr int transportHeight = 36;
+            static constexpr int keyboardHeight = 68;
+            static constexpr int height = transportHeight + keyboardHeight;
+
+            explicit StandaloneControls (StandaloneHarnessControl& controlIn)
+                : control (controlIn), keyboard (control.getKeyboardState(), MidiKeyboardComponent::horizontalKeyboard)
+            {
+                setName ("Standalone playback");
+                setOpaque (true);
+                keyboard.setName ("Standalone piano");
+                keyboard.setAvailableRange (24, 108);
+                keyboard.setLowestVisibleKey (48);
+                keyboard.setKeyWidth (18.f);
+                addAndMakeVisible (keyboard);
+
+                timeline.setName ("Playback progress");
+                timeline.setSliderStyle (Slider::LinearHorizontal);
+                timeline.setTextBoxStyle (Slider::NoTextBox, false, 0, 0);
+                timeline.setRange (0, 1, 0.001);
+                timeline.onValueChange = [this]
+                {
+                    if (timeline.getSliderStyle() == Slider::ThreeValueHorizontal)
+                        control.setLoopRange (timeline.getMinValue(), timeline.getMaxValue());
+                    control.seek (timeline.getValue());
+                };
+                addAndMakeVisible (timeline);
+                loopButton.onClick = [this] { control.setLooping (loopButton.getToggleState()); };
+                addAndMakeVisible (loopButton);
+                playbackPosition.setFont (FontOptions (11.f));
+                addAndMakeVisible (playbackPosition);
+                timerCallback();
+                startTimerHz (30);
+            }
+
+            ~StandaloneControls() override { stopTimer(); }
+
+            bool keyPressed (const KeyPress& key) override { return keyboard.keyPressed (key); }
+            bool keyStateChanged (bool down) override { return keyboard.keyStateChanged (down); }
+
+            void paint (Graphics& g) override
+            {
+                g.fillAll (Colour (144, 144, 144));
+            }
+
+            void resized() override
+            {
+                timeline.setBounds (12, 4, getWidth() - 155, 28);
+                loopButton.setBounds (getWidth() - 140, 4, 60, 28);
+                playbackPosition.setBounds (getWidth() - 80, 4, 75, 28);
+                keyboard.setBounds (0, transportHeight, getWidth(), keyboardHeight);
+            }
+
+        private:
+            void timerCallback() override
+            {
+                const auto playback = control.getPlayback();
+                if (! timeline.isMouseButtonDown())
+                {
+                    timeline.setRange (0, jmax (0.001, playback.duration), 0.001);
+                    timeline.setSliderStyle (playback.looping ? Slider::ThreeValueHorizontal : Slider::LinearHorizontal);
+                    if (playback.looping)
+                        timeline.setMinAndMaxValues (playback.loopStart, jmax (playback.loopStart, playback.loopEnd), dontSendNotification);
+                    timeline.setValue (playback.position, dontSendNotification);
+                }
+                loopButton.setToggleState (playback.looping, dontSendNotification);
+                const auto time = [] (double seconds)
+                {
+                    const int s = (int) seconds;
+                    return String (s / 60) + ":" + String (s % 60).paddedLeft ('0', 2);
+                };
+                playbackPosition.setText (time (playback.position) + " / " + time (playback.duration), dontSendNotification);
+                const auto error = control.getSequenceError();
+                timeline.setTooltip (error.isNotEmpty() ? error
+                    : "Seek in seconds. Enable Loop and drag the outer handles to repeat a section.");
+            }
+
+            StandaloneHarnessControl& control;
+            MidiKeyboardComponent keyboard;
+            Slider timeline;
+            ToggleButton loopButton { "Loop" };
+            Label playbackPosition;
+        };
+
+        int getStandaloneControlsHeight() const
+        {
+            return standaloneControls != nullptr ? StandaloneControls::height : 0;
+        }
+
+        class NotificationArea : public Component,
+                                 private AudioProcessorListener,
+                                 private AsyncUpdater
         {
         public:
             enum { height = 30 };
@@ -1040,15 +1087,15 @@ private:
             NotificationArea (StandalonePluginHolder& holderIn,
                               Button::Listener* settingsButtonListener,
                               std::function<void()> toolsCallbackIn)
-                : holder (holderIn),
-                  toolsCallback (std::move (toolsCallbackIn)),
-                  notification ("notification", "Audio input is muted to avoid feedback loop"),
-                  playButton ("Play"), stopButton ("Stop"), bypassButton ("Bypass"), toolsButton ("Tools"),
+                : notification ("notification", "Audio input is muted to avoid feedback loop"),
                  #if JUCE_IOS || JUCE_ANDROID
                   settingsButton ("Unmute Input")
                  #else
                   settingsButton ("Settings...")
                  #endif
+                , holder (holderIn), toolsCallback (std::move (toolsCallbackIn)),
+                  playButton ("Play"), stopButton ("Stop"), bypassButton ("Bypass")
+                , toolsButton ("Tools >"), copySettingsButton ("Copy Settings"), panicButton ("Panic")
             {
                 setOpaque (true);
 
@@ -1059,17 +1106,26 @@ private:
                 // spectrumButton.addListener (this);
                 // spectrogramButton.addListener (this);
 
-                fileSelector.setTextWhenNothingSelected ("No audio files");
+                fileSelector.setTextWhenNothingSelected ("No MIDI files");
                 fileSelector.onChange = [this]
                 {
                     const auto index = fileSelector.getSelectedItemIndex();
 
-                    if (isPositiveAndBelow (index, audioFiles.size()))
-                        holder.setStandaloneAudioFile (audioFiles.getReference (index));
+                    if (isPositiveAndBelow (index, midiFiles.size()))
+                        if (! holder.setStandaloneMidiFile (midiFiles.getReference (index)))
+                        {
+                            fileSelector.setTooltip ("Could not load the selected lesson MIDI or backing audio");
+                            playButton.setEnabled (false);
+                        }
+                        else
+                        {
+                            fileSelector.setTooltip ({});
+                            playButton.setEnabled (true);
+                        }
                 };
 
-                playButton.onClick = [this] { holder.playStandaloneAudioFile(); };
-                stopButton.onClick = [this] { holder.stopStandaloneAudioFile(); };
+                playButton.onClick = [this] { holder.playStandaloneMidiFile(); };
+                stopButton.onClick = [this] { holder.stopStandaloneMidiFile(); };
                 bypassButton.setClickingTogglesState (true);
                 bypassButton.onClick = [this]
                 {
@@ -1081,12 +1137,34 @@ private:
                         toolsCallback();
                 };
 
-                audioFiles = holder.getStandaloneAudioFiles();
+                presetsLabel.setText ("Presets", dontSendNotification);
+                presetsLabel.setColour (Label::textColourId, Colours::black);
+                presetSelector.setTextWhenNoChoicesAvailable ("(no presets)");
+                for (int i = 0; i < holder.processor->getNumPrograms(); ++i)
+                    presetSelector.addItem (holder.processor->getProgramName (i), i + 1);
+                presetSelector.setSelectedItemIndex (holder.processor->getCurrentProgram(), dontSendNotification);
+                presetSelector.onChange = [this]
+                {
+                    holder.processor->setCurrentProgram (presetSelector.getSelectedItemIndex());
+                };
+                copySettingsButton.onClick = [this]
+                {
+                    if (auto* control = dynamic_cast<StandaloneHarnessControl*> (holder.processor.get()))
+                        SystemClipboard::copyTextToClipboard (String (control->getStandaloneSettingsText()));
+                };
+                panicButton.onClick = [this]
+                {
+                    if (auto* control = dynamic_cast<StandaloneHarnessControl*> (holder.processor.get()))
+                        control->panic();
+                };
+                holder.processor->addListener (this);
 
-                for (int i = 0; i < audioFiles.size(); ++i)
-                    fileSelector.addItem (audioFiles.getReference (i).getFileName(), i + 1);
+                midiFiles = holder.getStandaloneMidiFiles();
 
-                if (! audioFiles.isEmpty())
+                for (int i = 0; i < midiFiles.size(); ++i)
+                    fileSelector.addItem (midiFiles.getReference (i).getFileName(), i + 1);
+
+                if (! midiFiles.isEmpty())
                     fileSelector.setSelectedItemIndex (0, sendNotificationSync);
 
                 // addAndMakeVisible (notification);
@@ -1095,7 +1173,27 @@ private:
                 addAndMakeVisible (stopButton);
                 addAndMakeVisible (bypassButton);
                 addAndMakeVisible (toolsButton);
+                addChildComponent (presetsLabel);
+                addChildComponent (presetSelector);
+                addChildComponent (copySettingsButton);
+                addChildComponent (panicButton);
                 // addAndMakeVisible (settingsButton);
+            }
+
+            ~NotificationArea() override
+            {
+                holder.processor->removeListener (this);
+                cancelPendingUpdate();
+            }
+
+            void setExpanded (bool expanded)
+            {
+                toolsButton.setButtonText (expanded ? "< Tools" : "Tools >");
+                presetsLabel.setVisible (expanded);
+                presetSelector.setVisible (expanded);
+                copySettingsButton.setVisible (expanded);
+                panicButton.setVisible (expanded);
+                resized();
             }
 
             void paint (Graphics& g) override
@@ -1117,20 +1215,44 @@ private:
                 fileSelector.setBounds (r.removeFromLeft (jmin (180, r.getWidth())).reduced (2, 0));
                 playButton.setBounds (r.removeFromLeft (46).reduced (2, 0));
                 stopButton.setBounds (r.removeFromLeft (46).reduced (2, 0));
-                toolsButton.setBounds (r.removeFromRight (90).reduced (2, 0));
+                toolsButton.setBounds (r.removeFromLeft (58).reduced (2, 0));
+
+                // Align the caption text with the Oscilloscope tab below.
+                r.removeFromLeft (12);
+                presetsLabel.setBounds (r.removeFromLeft (54));
+                presetSelector.setBounds (r.removeFromLeft (200).reduced (2, 0));
+                r.removeFromLeft (6);
+                copySettingsButton.setBounds (r.removeFromLeft (112).reduced (2, 0));
+                panicButton.setBounds (r.removeFromLeft (70).reduced (2, 0));
 
                 // settingsButton.setBounds (r.removeFromRight (70));
                 // notification.setBounds (r);
             }
         private:
+            void audioProcessorParameterChanged (AudioProcessor*, int, float) override {}
+
+            void audioProcessorChanged (AudioProcessor*, const AudioProcessorListener::ChangeDetails&) override
+            {
+                triggerAsyncUpdate();
+            }
+
+            void handleAsyncUpdate() override
+            {
+                presetSelector.setSelectedItemIndex (holder.processor->getCurrentProgram(), dontSendNotification);
+            }
+
             StandalonePluginHolder& holder;
             std::function<void()> toolsCallback;
-            Array<File> audioFiles;
+            Array<File> midiFiles;
             Label notification;
             ComboBox fileSelector;
             TextButton playButton, stopButton;
             TextButton bypassButton;
             TextButton toolsButton;
+            Label presetsLabel;
+            ComboBox presetSelector;
+            TextButton copySettingsButton;
+            TextButton panicButton;
             TextButton settingsButton;
         };
 
@@ -1148,7 +1270,7 @@ private:
             {
                 const int extraHeight = shouldShowNotification ? NotificationArea::height : 0;
                 const auto rect = getSizeToContainEditor();
-                setSize (rect.getWidth(), rect.getHeight() + extraHeight);
+                setSize (rect.getWidth(), rect.getHeight() + extraHeight + getStandaloneControlsHeight());
             }
            #endif
         }
@@ -1171,6 +1293,9 @@ private:
             if (shouldShowNotification)
                 notification.setBounds (r.removeFromTop (NotificationArea::height));
 
+            if (standaloneControls != nullptr)
+                standaloneControls->setBounds (r.removeFromBottom (StandaloneControls::height));
+
             if (editor != nullptr)
             {
                 const auto newPos = r.getTopLeft().toFloat().transformedBy (editor->getTransform().inverted());
@@ -1188,10 +1313,13 @@ private:
 
             if (editor != nullptr)
             {
+                if (auto* tools = dynamic_cast<StandaloneHarnessEditor*> (editor.get()))
+                    notification.setExpanded (tools->areStandaloneToolsExpanded());
+
                 auto rect = getSizeToContainEditor();
 
                 setSize (rect.getWidth(),
-                         rect.getHeight() + (shouldShowNotification ? NotificationArea::height : 0));
+                         rect.getHeight() + (shouldShowNotification ? NotificationArea::height : 0) + getStandaloneControlsHeight());
             }
         }
 
@@ -1212,6 +1340,7 @@ private:
         StandaloneFilterWindow& owner;
         NotificationArea notification;
         std::unique_ptr<AudioProcessorEditor> editor;
+        std::unique_ptr<StandaloneControls> standaloneControls;
         Value inputMutedValue;
         bool shouldShowNotification = false;
         bool preventResizingEditor = false;

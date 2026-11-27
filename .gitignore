@@ -21,3 +21,6 @@ Thumbs.db
 
 # Standalone runtime diagnostics.
 /debug.log
+
+# Original reference package.
+/Legacy/

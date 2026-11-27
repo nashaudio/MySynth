@@ -7,11 +7,11 @@
 	<key>CFBundleIconFile</key>
 	<string></string>
 	<key>CFBundleIdentifier</key>
-	<string>audio.nash.myeffect.host</string>
+	<string>audio.nash.mysynth.host</string>
 	<key>CFBundleName</key>
-	<string>MyEffect</string>
+	<string>MySynth</string>
 	<key>CFBundleDisplayName</key>
-	<string>MyEffect</string>
+	<string>MySynth</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleSignature</key>

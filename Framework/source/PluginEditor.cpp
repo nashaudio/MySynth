@@ -34,7 +34,7 @@ public:
 };
 
 PluginEditor::PluginEditor (PluginProcessor& p)
-    : AudioProcessorEditor (&p)
+    : AudioProcessorEditor (&p), processor(p)
 {
     if (p.wrapperType == juce::AudioProcessor::wrapperType_Standalone)
     {
@@ -43,14 +43,15 @@ PluginEditor::PluginEditor (PluginProcessor& p)
         addChildComponent (*analysisComponent);
     }
 
-    setSize (editorWidth, editorHeight);
-
-    MiniPlugin::Effect* effect = p.getEffect();
-    setParameters(&effect->parameters);
+    setParameters(&p.getSynth()->parameters);
+    setSize(editorWidth, editorHeight);
+    timerCallback();
+    startTimerHz(30);
 }
 
 PluginEditor::~PluginEditor()
 {
+    stopTimer();
     if (analysisWindow != nullptr)
         analysisWindow->clearContentComponent();
 
@@ -89,6 +90,11 @@ void PluginEditor::toggleAnalysisTools()
     analysisVisible = ! analysisVisible;
     analysisComponent->setVisible (analysisVisible);
     updateAnalysisLayout();
+}
+
+bool PluginEditor::areStandaloneToolsExpanded() const noexcept
+{
+    return analysisVisible && analysisWindow == nullptr;
 }
 
 void PluginEditor::toggleAnalysisDetached()
@@ -202,7 +208,7 @@ void PluginEditor::setParameters(MiniPlugin::Parameters* pparams) {
             pSlider->setColour(juce::Slider::thumbColourId, parameter.type == DSP::Parameter::METER ? Colour(255,255,255) : Colour(255,255,255));
             pSlider->setColour(juce::Slider::rotarySliderFillColourId, Colour(255,255,255));
             pSlider->setDoubleClickReturnValue(true, parameter.initial);
-            pSlider->setValue (static_cast<float> (parameter), dontSendNotification);
+            pSlider->setValue (processor.getControlValue(c), dontSendNotification);
             
             // add a label
             labels[c]->setInterceptsMouseClicks(false, false);
@@ -225,7 +231,7 @@ void PluginEditor::setParameters(MiniPlugin::Parameters* pparams) {
             pButton->addListener (this);
             pButton->setButtonText(parameter.name.c_str());
             pButton->setClickingTogglesState(parameter.type == DSP::Parameter::TOGGLE);
-            pButton->setToggleState (static_cast<float> (parameter) >= 0.5f,
+            pButton->setToggleState (processor.getControlValue(c) >= 0.5f,
                                      dontSendNotification);
 
             pButton->setColour(TextButton::buttonColourId, Colour(255,255,255));
@@ -241,7 +247,7 @@ void PluginEditor::setParameters(MiniPlugin::Parameters* pparams) {
                 pList->addItem(parameter.options[i].c_str(), i+1);
             pList->addListener (this);
             pList->setColour(ComboBox::buttonColourId, Colour(192,192,192));
-            pList->setSelectedId (juce::roundToInt (static_cast<float> (parameter)) + 1,
+            pList->setSelectedId (juce::roundToInt (processor.getControlValue(c)) + 1,
                                   dontSendNotification);
             
             // add a label
@@ -355,6 +361,7 @@ void PluginEditor::resized()
     if (analysisComponent != nullptr && analysisWindow == nullptr && analysisVisible)
         analysisComponent->setBounds (getLocalBounds().removeFromRight (analysisPanelWidth).reduced (6));
 
+    if (parameters == nullptr) return;
     juce::Rectangle<int> size;
     const MiniPlugin::Parameters& params = *parameters;
 
@@ -414,8 +421,7 @@ void PluginEditor::sliderValueChanged (juce::Slider* slider)
 {
     for(int c=0; c<components.size(); c++){
         if(components[c] == slider){
-            DSP::Parameter& parameter = (*parameters)[c];
-            parameter.value = (float)slider->getValue();
+            processor.setControlValue(c, (float)slider->getValue());
             break;
         }
     }
@@ -425,8 +431,9 @@ void PluginEditor::buttonClicked (juce::Button* button)
 {
     for(int c=0; c<components.size(); c++){
         if(components[c] == button){
-            DSP::Parameter& parameter = (*parameters)[c];
-            parameter.value = (float)button->getToggleState();
+            const auto& parameter = (*parameters)[c];
+            processor.setControlValue(c, parameter.type == DSP::Parameter::BUTTON
+                                      ? (float)button->isDown() : (float)button->getToggleState());
             break;
         }
     }
@@ -436,8 +443,7 @@ void PluginEditor::comboBoxChanged (juce::ComboBox* comboBox)
 {
     for(int c=0; c<components.size(); c++){
         if(components[c] == comboBox){
-            DSP::Parameter& parameter = (*parameters)[c];
-            parameter.value = (float)comboBox->getSelectedId() - 1.f;
+            processor.setControlValue(c, (float)comboBox->getSelectedId() - 1.f);
             break;
         }
     }
@@ -447,9 +453,27 @@ void PluginEditor::buttonStateChanged (juce::Button* button)
 {
     for(int c=0; c<components.size(); c++){
         if(components[c] == button){
-            DSP::Parameter& parameter = (*parameters)[c];
-            parameter.value = (float)button->getToggleState();
+            const auto& parameter = (*parameters)[c];
+            processor.setControlValue(c, parameter.type == DSP::Parameter::BUTTON
+                                      ? (float)button->isDown() : (float)button->getToggleState());
             break;
         }
+    }
+}
+
+void PluginEditor::timerCallback()
+{
+    for (int c = 0; c < components.size(); ++c)
+    {
+        const float value = processor.getControlValue(c);
+        if (auto* slider = dynamic_cast<Slider*>(components[c]))
+        {
+            if (!slider->isMouseButtonDown()) slider->setValue(value, dontSendNotification);
+        }
+        else if (auto* menu = dynamic_cast<ComboBox*>(components[c]))
+            menu->setSelectedId(juce::roundToInt(value) + 1, dontSendNotification);
+        else if (auto* button = dynamic_cast<Button*>(components[c]))
+            if ((*parameters)[c].type == DSP::Parameter::TOGGLE)
+                button->setToggleState(value >= 0.5f, dontSendNotification);
     }
 }

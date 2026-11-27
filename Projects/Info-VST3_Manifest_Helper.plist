@@ -8,11 +8,11 @@
     <key>CFBundleIconFile</key>
     <string></string>
     <key>CFBundleIdentifier</key>
-    <string>audio.nash.myeffect</string>
+    <string>audio.nash.mysynth</string>
     <key>CFBundleName</key>
-    <string>MyEffect</string>
+    <string>MySynth</string>
     <key>CFBundleDisplayName</key>
-    <string>MyEffect</string>
+    <string>MySynth</string>
     <key>CFBundlePackageType</key>
     <string></string>
     <key>CFBundleSignature</key>

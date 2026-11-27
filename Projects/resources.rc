@@ -17,9 +17,9 @@ BEGIN
     BLOCK "040904E4"
     BEGIN
       VALUE "CompanyName",  "nash.audio\0"
-      VALUE "FileDescription",  "MyEffect\0"
+      VALUE "FileDescription",  "MySynth\0"
       VALUE "FileVersion",  "1.0.0\0"
-      VALUE "ProductName",  "MyEffect\0"
+      VALUE "ProductName",  "MySynth\0"
       VALUE "ProductVersion",  "1.0.0\0"
     END
   END

@@ -356,6 +356,15 @@ namespace MiniPlugin
     class Synth : public Effect
     {
     public:
+        using Note = MiniPlugin::Note;
+
+        // The student-facing synth hook processes the mixed voices.
+        virtual void postProcess(const float** inputBuffers, float** outputBuffers, int numSamples) = 0;
+        void process(const float** inputBuffers, float** outputBuffers, int numSamples) override
+        {
+            postProcess(inputBuffers, outputBuffers, numSamples);
+        }
+
         Synth()
         : wavetables(nullptr) { }
         
@@ -381,7 +390,7 @@ namespace MiniPlugin
     class Note
     {
     public:
-        Note(Synth* synth) : parameters(synth->parameters), presets(synth->presets), synth(synth) { }
+        Note(Synth* synth) : parameters(synth->parameters), presets(synth->presets), synth(synth), synthesiser(synth) { }
         virtual ~Note() { }
             
         float getSampleRate() const { return synth->getSampleRate(); }
@@ -400,6 +409,7 @@ namespace MiniPlugin
         Parameters& parameters;
         Presets& presets;
         Synth* synth;
+        Synth* synthesiser; // Original MySynth spelling, retained for student code.
     };
 
 } // namespace MiniPlugin

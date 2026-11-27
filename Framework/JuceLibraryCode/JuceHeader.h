@@ -39,7 +39,7 @@
 #if ! JUCE_DONT_DECLARE_PROJECTINFO
 namespace ProjectInfo
 {
-    const char* const  projectName    = "MyEffect";
+    const char* const  projectName    = "MySynth";
     const char* const  companyName    = "nash.audio";
     const char* const  versionString  = "1.0.0";
     const int          versionNumber  = 0x10000;
